@@ -712,21 +712,42 @@ const PAGES={
     <p><button class="btn primary" id="proxy-save">Save</button> <button class="btn" id="proxy-clear">Clear relay</button></p>
     <p id="proxy-status"></p>
     <div id="proxy-deploy"></div>
-    <h2>Public relays to try</h2><p><code>wss://wisp.mercurywork.shop/</code><br><code>wss://holywisp.fracit.al/</code><br><code>wss://pgis-wisp.onrender.com/</code></p></div>`,
+    <h2>Public relays to try</h2><p><code>wss://anura.pro/</code> (default)<br><code>wss://holywisp.fracit.al/</code></p><p class="faint" style="font-size:12px">Public relays come and go. If pages stop loading, Nova tells you when the relay isn't answering; paste another here, or run your own (Mercury Workshop's <code>wisp-server-node</code>). Pages are encrypted in your browser before they reach the relay.</p></div>`,
 };
 const PROXY_DEPLOY={
   uv:`<h2>🟣 Ultraviolet — vendored</h2>
     <p>The same-origin glue is already bundled here: <code>uv/uv.config.js</code>, <code>uv/sw.js</code>, <code>uv/baremux-worker.js</code>. The UV runtime, BareMux and epoxy load from jsDelivr. Deploy GodlyOS over <b>HTTPS</b> (GitHub Pages works); the Claude preview blocks service workers, so test there or on localhost. Set a Wisp relay above, then browse — URLs resolve to <code>uv/service/&lt;xor-encoded&gt;</code>.</p>
-    <p class="faint" style="font-size:11px">Ultraviolet by Titanium Network (AGPL-3.0) · transport by Mercury Workshop. Works at the site root; under a subpath, adjust the <code>/uv/</code> paths.</p>`,
+    <p class="faint" style="font-size:11px">Ultraviolet by Titanium Network (AGPL-3.0) · transport by Mercury Workshop. Works at a site root or in a subfolder such as a GitHub Pages project site.</p>`,
   scramjet:`<h2>🔵 Scramjet — vendored (from Destroyed12121/staticsjv2)</h2>
     <p>The same-origin glue is already bundled here: <code>scram/sw.js</code> and <code>scram/baremux-worker.js</code>. The Scramjet runtime (<code>scramjet.all/sync/wasm</code>), BareMux and epoxy load from jsDelivr. Deploy GodlyOS over <b>HTTPS</b> (GitHub Pages works); the Claude preview blocks service workers. Set a Wisp relay above, then browse — tabs mount via <code>createFrame()</code> at prefix <code>/scram/service/</code>.</p>
-    <p class="faint" style="font-size:11px">Scramjet & BareMux by Mercury Workshop. The CDN bundle pins <code>@main</code> — pin a commit for production. Works at the site root; under a subpath, adjust the <code>/scram/</code> paths.</p>`,
+    <p class="faint" style="font-size:11px">Scramjet & BareMux by Mercury Workshop. The CDN bundle pins <code>@main</code> — pin a commit for production. Works at a site root or in a subfolder such as a GitHub Pages project site.</p>`,
   none:`<p class="faint" style="font-size:12px">Engine off — external sites open in a real browser tab. Pick Ultraviolet or Scramjet above to browse them inside Nova (after deploying that engine's files).</p>`,
 };
 let brTabs,brActive,brTabId=0;
 /* ---- Ultraviolet engine (vendored glue in /uv/; activates same-origin on your deploy / localhost) ---- */
 const UV_CDN="https://cdn.jsdelivr.net/npm/@titaniumnetwork-dev/ultraviolet@3.2.10/dist/";
 function loadScriptP(src){return new Promise((res,rej)=>{const ex=[...document.scripts].find(s=>s.src===src);if(ex&&ex.dataset.ok)return res();const s=document.createElement("script");s.src=src;s.onload=()=>{s.dataset.ok="1";res();};s.onerror=()=>rej(new Error("couldn't load "+src));document.head.appendChild(s);});}
+/* The folder GodlyOS is served from: "/" at a site root, "/godlyos/" on a GitHub Pages project site. */
+const APP_DIR=new URL(".",location.href).pathname;
+/* Register a proxy service worker and wait until *it* is active.
+   (navigator.serviceWorker.ready tracks the worker controlling this page, i.e. GodlyOS's own sw.js.) */
+async function proxySW(dir){
+  const reg=await navigator.serviceWorker.register(APP_DIR+dir+"/sw.js",{scope:APP_DIR+dir+"/",updateViaCache:"none"});
+  if(reg.active)return reg;
+  const w=reg.installing||reg.waiting;
+  if(!w)throw new Error("the "+dir+"/sw.js service worker didn't install");
+  await new Promise((res,rej)=>{ const t=setTimeout(()=>rej(new Error("the "+dir+"/sw.js service worker took too long to start")),20000);
+    w.addEventListener("statechange",()=>{ if(w.state==="activated"){clearTimeout(t);res();} else if(w.state==="redundant"){clearTimeout(t);rej(new Error("the "+dir+"/sw.js service worker failed to install (open the browser console for the reason)"));} }); });
+  return reg;
+}
+/* Quick check that the Wisp relay accepts connections, so a dead relay gives a clear message. */
+function checkRelay(url){
+  return new Promise((res,rej)=>{ let ws; const fail=why=>{try{ws&&ws.close();}catch(e){} rej(new Error(`the Wisp relay ${url} ${why}. Pick another relay in godly://proxy`));};
+    try{ ws=new WebSocket(url); }catch(e){ return fail("isn't a valid wss:// address"); }
+    const t=setTimeout(()=>fail("didn't answer"),8000);
+    ws.onopen=()=>{clearTimeout(t);try{ws.close();}catch(e){} res();};
+    ws.onerror=()=>{clearTimeout(t);fail("refused the connection");}; });
+}
 let _uvReady=null;
 function uvInit(){
   if(_uvReady)return _uvReady;
@@ -734,12 +755,12 @@ function uvInit(){
     if(!("serviceWorker" in navigator))throw new Error("service workers unavailable (needs HTTPS or localhost)");
     if(!window.LUMIN_PROXY)throw new Error("no Wisp relay set in godly://proxy");
     await loadScriptP(UV_CDN+"uv.bundle.js");
-    await loadScriptP("/uv/uv.config.js");
-    await navigator.serviceWorker.register("/uv/sw.js",{scope:"/uv/"});
-    await navigator.serviceWorker.ready;
+    await loadScriptP(APP_DIR+"uv/uv.config.js");
+    await proxySW("uv");
     const Bare=await import("https://cdn.jsdelivr.net/npm/@mercuryworkshop/bare-mux@2.1.9/dist/index.mjs");
-    const conn=new Bare.BareMuxConnection("/uv/baremux-worker.js");
-    await conn.setTransport("https://cdn.jsdelivr.net/npm/@mercuryworkshop/epoxy-transport@3.0.2/dist/index.mjs",[{wisp:window.LUMIN_PROXY}]);
+    await checkRelay(window.LUMIN_PROXY);
+    const conn=new Bare.BareMuxConnection(APP_DIR+"uv/baremux-worker.js");
+    await conn.setTransport("https://cdn.jsdelivr.net/npm/@mercuryworkshop/epoxy-transport@2.1.28/dist/index.mjs",[{wisp:window.LUMIN_PROXY}]);
     return true;
   })().catch(e=>{_uvReady=null;throw e;});
   return _uvReady;
@@ -755,13 +776,13 @@ function scramInit(){
     if(!window.LUMIN_PROXY)throw new Error("no Wisp relay set in godly://proxy");
     await loadScriptP(SCRAM_CDN+"scramjet.all.js");
     const { ScramjetController }=$scramjetLoadController();
-    const ctl=new ScramjetController({prefix:"/scram/service/",files:{
+    const ctl=new ScramjetController({prefix:APP_DIR+"scram/service/",files:{
       wasm:SCRAM_CDN+"scramjet.wasm.wasm", all:SCRAM_CDN+"scramjet.all.js", sync:SCRAM_CDN+"scramjet.sync.js"}});
     await ctl.init();
-    await navigator.serviceWorker.register("/scram/sw.js",{scope:"/scram/"});
-    await navigator.serviceWorker.ready;
+    await proxySW("scram");
     const Bare=await import("https://cdn.jsdelivr.net/npm/@mercuryworkshop/bare-mux@2.1.9/dist/index.mjs");
-    const conn=new Bare.BareMuxConnection("/scram/baremux-worker.js");
+    await checkRelay(window.LUMIN_PROXY);
+    const conn=new Bare.BareMuxConnection(APP_DIR+"scram/baremux-worker.js");
     await conn.setTransport("https://cdn.jsdelivr.net/npm/@mercuryworkshop/epoxy-transport@2.1.28/dist/index.mjs",[{wisp:window.LUMIN_PROXY}]);
     return ctl;
   })().catch(e=>{_scramReady=null;throw e;});
@@ -819,14 +840,14 @@ function buildBrowser(body,ctx){
         try{ frame.addEventListener("urlchange",done); }catch(e){}
         frame.go(url);
         setTimeout(done,6000);
-      }).catch(err=>{ view.innerHTML=extHTML(url)+`<div class="pad">${sdkNote("Scramjet couldn't start here — "+escapeHtml(err.message)+". It needs HTTPS/localhost, the <code>/scram/</code> files served same-origin, and a reachable Wisp relay. The Claude preview blocks service workers, so test on your own deploy or localhost.")}</div>`; });
+      }).catch(err=>{ view.innerHTML=extHTML(url)+`<div class="pad">${sdkNote("Scramjet couldn't start here — "+escapeHtml(err.message)+". It needs HTTPS/localhost, the <code>scram/</code> folder uploaded next to index.html, and a reachable Wisp relay. The Claude preview blocks service workers, so test on your own deploy or localhost.")}</div>`; });
       return;
     }
     if(eng==="uv"){
       view.innerHTML=`<div class="ext-wrap"><div class="ext-load" id="ext-load"><div class="spin"></div>🟣 Routing <b>${host}</b> through Ultraviolet…</div><iframe class="ext-frame" id="ext-frame" style="opacity:0" allow="autoplay; fullscreen; clipboard-read; clipboard-write; encrypted-media"></iframe></div>`;
       const f=$("#ext-frame",view),l=$("#ext-load",view);
       uvEncode(url).then(src=>{ if(!f)return; f.onload=()=>{if(l)l.style.display="none";f.style.opacity="1";}; f.src=src; setTimeout(()=>{if(f&&f.style.opacity==="0"){f.style.opacity="1";if(l)l.style.display="none";}},5000); })
-      .catch(err=>{ view.innerHTML=extHTML(url)+`<div class="pad">${sdkNote("Ultraviolet couldn't start here — "+escapeHtml(err.message)+". It needs HTTPS/localhost, the <code>/uv/</code> files served same-origin, and a reachable Wisp relay. The Claude preview blocks service workers, so test on your own deploy or localhost.")}</div>`; });
+      .catch(err=>{ view.innerHTML=extHTML(url)+`<div class="pad">${sdkNote("Ultraviolet couldn't start here — "+escapeHtml(err.message)+". It needs HTTPS/localhost, the <code>uv/</code> folder uploaded next to index.html, and a reachable Wisp relay. The Claude preview blocks service workers, so test on your own deploy or localhost.")}</div>`; });
       return;
     }
     view.innerHTML=extHTML(url);
@@ -840,7 +861,7 @@ function buildBrowser(body,ctx){
   function searchHTML(q){const res=[["GodlyOS — liquid-glass Linux in the browser","godly://about","A glassmorphic web desktop with a real WM."],[`${q} — Wikipedia`,"https://wikipedia.org","Needs proxy backend to open here."],[`${q} · GitHub`,"https://github.com","Repositories matching your query."],[`${q} - MDN`,"https://developer.mozilla.org","Developer docs & references."]];
     return `<div class="br-doc"><h1 style="font-size:20px">Results for “${escapeHtml(q)}”</h1>${res.map(r=>`<div style="margin:18px 0" class="sres" data-u="${r[1]}"><div style="color:#7aa8ff;font-size:16px;font-weight:600">${r[0]}</div><div style="color:var(--ok);font-size:12px">${r[1]}</div><div class="muted" style="font-size:13px">${r[2]}</div></div>`).join("")}<p class="faint" style="margin-top:20px">Built-in results. Hook a search API or proxy for live results.</p></div>`;}
   function extHTML(u){const host=escapeHtml(u.replace(/^https?:\/\//,'').split('/')[0]);const eng=window.LUMIN_ENGINE||"none";
-    if(eng!=="none")return `<div class="br-doc"><h1>🔗 ${escapeHtml(u)}</h1><p><b>${ENGINE_NAME[eng]}</b> engine selected${window.LUMIN_PROXY?` · relay <code>${escapeHtml(window.LUMIN_PROXY)}</code>`:""}. To render ${host} inline, this engine's service-worker files must be deployed same-origin (they aren't in this build/preview — see <code>godly://proxy</code>). Until then, open it directly:</p><p><button class="btn primary" onclick="window.open('${u}','_blank','noopener')">Open ${host} ↗</button></p></div>`;
+    if(eng!=="none")return `<div class="br-doc"><h1>🔗 ${escapeHtml(u)}</h1><p><b>${ENGINE_NAME[eng]}</b> engine selected${window.LUMIN_PROXY?` · relay <code>${escapeHtml(window.LUMIN_PROXY)}</code>`:""}. It couldn't show ${host} inside Nova this time; the reason is below, and <code>godly://proxy</code> has the settings. Meanwhile, open it directly:</p><p><button class="btn primary" onclick="window.open('${u}','_blank','noopener')">Open ${host} ↗</button></p></div>`;
     return `<div class="br-doc"><h1>🚧 ${escapeHtml(u)}</h1><p>No proxy engine selected. Pick Ultraviolet or Scramjet in <code>godly://proxy</code> and deploy its files, or open it directly:</p><p><button class="btn primary" onclick="window.open('${u}','_blank','noopener')">Open ${host} ↗</button></p></div>`;}
   $$(".br-nav",body).forEach(b=>b.onclick=()=>{const n=b.dataset.n,t=brActive;if(n==="newtab"){newTab();return;}if(!t)return;if(n==="back"&&t.idx>0){t.idx--;t.url=t.hist[t.idx];paint();}if(n==="fwd"&&t.idx<t.hist.length-1){t.idx++;t.url=t.hist[t.idx];paint();}if(n==="reload")paint();if(n==="home")go(t,"home");});
   view.addEventListener("click",e=>{const r=e.target.closest(".sres");if(r)go(brActive,r.dataset.u);});

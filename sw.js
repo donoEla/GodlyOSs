@@ -9,7 +9,7 @@
    your Wisp / bare-server backend (window.LUMIN_PROXY).
    ================================================================== */
 
-const CACHE = "godlyos-v8";
+const CACHE = "godlyos-v9";
 const SHELL = ["./", "index.html", "luminos.css", "luminos.js", "lumin-design.js","lumin-extras.js","lumin-files.js","lumin-sources.js","lumin-shell.js","py-worker.js","js-worker.js"];
 
 self.addEventListener("install", e => {
@@ -35,6 +35,9 @@ self.addEventListener("fetch", e => {
   //   return;
   // }
   // -----------------------------------------------------------------
+
+  // the proxy folders have their own service workers (uv/sw.js, scram/sw.js)
+  if (/\/(uv|scram)\//.test(url.pathname.slice(new URL(".", self.location.href).pathname.length - 1))) return;
 
   // same-origin shell: network-first (so updates land immediately), cache as offline fallback
   if (url.origin === location.origin && e.request.method === "GET") {

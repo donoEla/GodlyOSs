@@ -75,8 +75,9 @@ jsDelivr could read or alter them. GitHub Pages gives GodlyOS its own origin and
 ## Turning the proxy ON after deploy
 Open **Nova Browser → the `godly://proxy` page** inside GodlyOS and pick an engine:
 - **Ultraviolet** (`uv/`) or **Scramjet** (`scram/`) — both are vendored and both need a Wisp backend. The default is
-  `wss://wisp.mercurywork.shop/`; set your own by editing `window.LUMIN_PROXY` near the top of
-  `index.html`.
+  `wss://anura.pro/`; paste another relay on that page (or change `LUMIN_PROXY_DEFAULT` near the
+  top of `index.html`). Public relays come and go; if pages stop loading, try another one.
+- Both engines work at a site root or in a subfolder like `https://<you>.github.io/godlyos/`.
 - **None** — opens sites in a normal link card (works everywhere, no backend).
 
 The UV runtime itself is loaded from jsDelivr; the small same-origin glue (`uv/uv.config.js`,

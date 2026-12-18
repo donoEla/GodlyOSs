@@ -80,7 +80,10 @@
 /* Wisp relay for the Nova browser — change it in-app at godly://proxy, or here.
    A relay is necessary but not sufficient: full page rendering also needs the
    Ultraviolet stack on a domain you control (see godly://proxy). */
-window.LUMIN_PROXY = localStorage.getItem('lumin-proxy') || "wss://wisp.mercurywork.shop/";
+window.LUMIN_PROXY_DEFAULT = "wss://anura.pro/";
+(function(){ var s = localStorage.getItem('lumin-proxy');
+  if (s === "wss://wisp.mercurywork.shop/") { localStorage.removeItem('lumin-proxy'); s = null; }   // that relay went offline
+  window.LUMIN_PROXY = s || window.LUMIN_PROXY_DEFAULT; })();
 window.LUMIN_ENGINE = localStorage.getItem('lumin-engine') || "none"; // none | uv | scramjet
 </script>
 <script>
